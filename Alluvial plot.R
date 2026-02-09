@@ -1,6 +1,7 @@
 
 ### Author: Ellen Tosolini                        
-### Description: 
+### Description: Coding an alluvial plot to show the filtering/elimination of journal articles
+### from my literature search according to inclusion and exclusion criteria
 
 
 # Install required libraries
@@ -12,7 +13,7 @@ library(dplyr)
 library(plyr)
 
 
-
+## Create a base data frame with paths for each possibility
 make_paths_for_diag <- function(diag_name, freqs) {
   tibble(
     diagnosis = diag_name,
@@ -35,18 +36,19 @@ make_paths_for_diag <- function(diag_name, freqs) {
 }
 
 
-# Frequencies for each diagnosis
+# Frequencies for elimination at each stage by diagnosis
 freqs_autism <- c(3, 14, 0, 39, 46, 9, 3)
 freqs_depression <- c(2, 7, 2, 89, 84, 10, 1)
 freqs_bipolar <- c(1, 0, 0, 0, 4, 6, 0)
 freqs_schiz <- c(1, 2, 0, 12, 9, 11, 1)
 
+# Make data frames for each diagnosis, with all possible paths and correct frequencies
 df_autism <- make_paths_for_diag("Autism", freqs_autism)
 df_depression <- make_paths_for_diag("Depression", freqs_depression)
 df_bipolar <- make_paths_for_diag("Bipolar", freqs_bipolar)
 df_schiz <- make_paths_for_diag("Schizophrenia", freqs_schiz)
 
-# Combine them
+# Combine the data-frames for each diagnosis into one master data-frame
 df_paths_all <- bind_rows(
   mutate(df_autism, path = paste0("Autism_", path)),
   mutate(df_depression, path = paste0("Depression_", path)),
@@ -55,35 +57,65 @@ df_paths_all <- bind_rows(
 
 
 
-## Pivot to long form
+## Pivot the combined data frame to long form for plotting
 df_long_all <- df_paths_all %>%
-  pivot_longer(cols = starts_with("stage"), names_to = "stage", values_to = "category") %>%
-  mutate(stage_index = as.integer(gsub("[^0-9]", "", stage)),
-         freq = ifelse(category == "Eliminated", 0, freq)) # Set frequency to 0 if eliminated
+  pivot_longer(
+    cols = starts_with("stage"),
+    names_to = "stage",
+    values_to = "category"
+  ) %>%
+  mutate(
+    stage = factor(stage, levels = c("stage0","stage1","stage2","stage3", "stage4", "stage5","stage6")),
+    diagnosis = factor(diagnosis, levels = c("Bipolar", "Schizophrenia", "Autism", "Depression")),
+    stage_index = as.integer(gsub("[^0-9]", "", stage)))
+
+
+## Add additional columns to program alluvia paths to stop once they are eliminated
+df_long2_all <- df_long_all %>%
+  group_by(diagnosis, path) %>%
+  mutate(
+    first_elim_stage = case_when(
+      str_detect(path, "Survives all filters") ~ Inf,
+      str_detect(path, "Eliminated at stage(\\d+)") ~ as.numeric(str_extract(path, "(?<=stage)\\d+")),
+      TRUE ~ Inf
+    ),
+    is_eliminated = factor(!str_detect(path, "Survives all filters"), 
+                           levels = c(FALSE, TRUE),
+                           labels = c("Survives", "Eliminated"))
+  ) %>%
+  filter(stage_index <= first_elim_stage) %>%
+  ungroup()
 
 
 
-# Finally, plot with ggplot + ggalluvial:
-ggplot(df_long_all,
+# Finally, plot with ggplot + ggalluvial, using alpha to make eliminated paths appear transparents and paths that are not eliminated stand out more boldly
+ggplot(df_long2_all,
        aes(x = stage,
            alluvium = path,
            stratum = category,
            y = freq,
            fill = diagnosis,
-           order = as.integer(diagnosis))) +  # <-- trying to force the plot to keep diagnosis groups together
+           alpha = is_eliminated,  
+           order = as.integer(diagnosis))) +
   geom_stratum(width = 0.2, colour = "grey") +
-  geom_alluvium(width = 0.2, alpha = 0.8,
-                lode.guidance = "forward",    # <-----
-                aes.bind = "alluvia") +       # <-----
-geom_text(stat = "stratum", aes(label = after_stat(stratum)), size = 3) +
+  geom_alluvium(width = 0.2,
+                lode.guidance = "forward",
+                aes.bind = "alluvia") +
+  geom_text(stat = "stratum", aes(label = after_stat(stratum)), size = 4) +
   scale_x_discrete(limits = c("stage0","stage1","stage2","stage3","stage4", "stage5", "stage6"),
                    labels = c("Original", "Last 10 yrs", "English", "Human data", "Relevant to Project", "Data Available", "Data Labels")) +
+  scale_alpha_manual(values = c("Survives" = 1.0, "Eliminated" = 0.5), 
+                     name = "Status") +
   labs(x = "Filter stage",
        y = "Number of articles",
        title = "Literature Search Filtering Process") +
   theme_minimal() +
-  theme(axis.text.x = element_text(angle = 30, hjust = 1),
-        legend.position = "bottom") + scale_y_sqrt() + theme(axis.text.y = element_blank())
+  theme(axis.text.x = element_text(angle = 30, hjust = 1, size = 12),
+        legend.position = "bottom") + 
+  scale_y_sqrt() + 
+  theme(axis.text.y = element_blank())
+
+
 
 
 
